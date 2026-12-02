@@ -882,6 +882,32 @@ footer strong, footer a { color: #e50914 !important; }
     .price-table input { margin:0; padding:7px 3px; font-size:.85rem; text-align:right; }
     #priceStatus { font-size:.78rem; color:#aaa; margin:10px 0; }
     #pricePanel .btn { margin-top:10px; }
+
+/* Purpose-based button hierarchy: overrides the global red theme. */
+.btn { transition: background .15s, transform .15s, box-shadow .15s; }
+.btn.btn-confirm-draw, #priceSave, button[onclick="saveToDb()"], #authLoginBtn, #calcBtn.btn-success {
+  background: #166534 !important; border-color: #22c55e !important; color: #fff !important; box-shadow: 0 3px 0 #14532d !important;
+}
+.btn.btn-confirm-draw:hover, #priceSave:hover, button[onclick="saveToDb()"]:hover, #authLoginBtn:hover, #calcBtn.btn-success:hover { background: #15803d !important; }
+#calcBtn:not(.btn-success) { background: linear-gradient(135deg,#e50914,#a3070f) !important; }
+.btn.btn-reset { background: #241012 !important; border-color: #ef4444 !important; color: #fca5a5 !important; box-shadow: none !important; }
+.btn.btn-reset:hover { background: #401719 !important; }
+#priceToggle, #priceCancel, button[onclick="closeAuthModal()"], button[onclick="lockAdmin()"] { background: #202020 !important; border-color: #525252 !important; color: #e5e7eb !important; box-shadow: none !important; }
+#priceToggle:hover, #priceCancel:hover, button[onclick="closeAuthModal()"]:hover, button[onclick="lockAdmin()"]:hover { background: #303030 !important; }
+#priceEdit { background: #172554 !important; border-color: #3b82f6 !important; color: #bfdbfe !important; box-shadow: none !important; }
+#priceEdit:hover { background: #1e3a8a !important; }
+.btn.btn-cta { background: #ffdf01 !important; border-color: #ffdf01 !important; color: #090909 !important; box-shadow: 0 0 12px #ffdf0155, 0 0 28px #ffdf0135 !important; }
+.btn.btn-cta:hover { background: #ffe84d !important; }
+.btn:focus-visible, .mode-btn:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.btn:disabled { opacity: .55; cursor: not-allowed; transform: none !important; }
+.btn::before { display: inline-block; margin-right: .45em; }
+.btn.btn-confirm-draw::before { content: "✓"; }
+#calcBtn::before { content: "▦"; }
+#calcBtn.btn-success::before { content: "✓"; }
+button[onclick="resetCalculator()"]::before { content: "↺"; }
+#priceToggle::before { content: "☷"; }
+#priceSave::before { content: "✓"; }
+
 </style>
 </head>
 
