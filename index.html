@@ -434,15 +434,9 @@
     }
 
     .checklist-wrap {
-      max-height: 360px;
-      overflow: auto;
-      padding-right: 4px;
-    }
-
-    .checklist-wrap::-webkit-scrollbar { width: 8px; }
-    .checklist-wrap::-webkit-scrollbar-thumb {
-      background: var(--border-color);
-      border-radius: 999px;
+      max-height: none;
+      overflow: visible;
+      padding-right: 0;
     }
 
     .check-item { justify-content: flex-start; gap: 0; user-select: none; }
@@ -882,6 +876,12 @@ footer strong, footer a { color: #e50914 !important; }
   .brand-subtitle { font-size: 0.58rem; }
 }
 
+
+    .price-table { width:100%; border-collapse:collapse; margin:12px 0; table-layout:fixed; }
+    .price-table th,.price-table td { padding:8px 4px; text-align:right; border-bottom:1px solid #333; }
+    .price-table input { margin:0; padding:7px 3px; font-size:.85rem; text-align:right; }
+    #priceStatus { font-size:.78rem; color:#aaa; margin:10px 0; }
+    #pricePanel .btn { margin-top:10px; }
 </style>
 </head>
 
@@ -1031,6 +1031,14 @@ footer strong, footer a { color: #e50914 !important; }
             <div id="altBreakdown" class="breakdown">Breakdown here.</div>
           </div>
         </div>
+        <button type="button" class="btn" id="priceToggle" style="margin-top:16px" aria-expanded="false" aria-controls="pricePanel" onclick="togglePrices()">Show Current CODM Pricelist</button>
+        <div id="pricePanel" class="hidden">
+          <p id="priceStatus" role="status"></p>
+          <table class="price-table"><thead><tr><th>CP</th><th>GS</th><th>Price (PHP)</th></tr></thead><tbody id="priceRows"></tbody></table>
+          <button type="button" class="btn secondary" id="priceEdit" onclick="editPrices()">Edit Pricelist 🔒</button>
+          <button type="button" class="btn hidden" id="priceSave" onclick="savePrices()">Save Pricelist</button>
+          <button type="button" class="btn secondary hidden" id="priceCancel" onclick="renderPrices()">Cancel</button>
+        </div>
       </div>
 
       <div class="step-card cta-card">
@@ -1108,7 +1116,7 @@ footer strong, footer a { color: #e50914 !important; }
   </div>
 
   <script>
-    const TIERS = [
+    const DEFAULT_TIERS = [
       { cp: 2320, gs: 1000, php: 940 },
       { cp: 1080, gs: 500,  php: 470 },
       { cp: 648,  gs: 300,  php: 282 },
@@ -1119,6 +1127,8 @@ footer strong, footer a { color: #e50914 !important; }
       { cp: 20,   gs: 10,   php: 9.4 }
     ];
 
+    let TIERS = DEFAULT_TIERS.map(t => ({...t}));
+    let priceReady = false, priceLogin = false;
     const DEFAULT_DB = {
       "Armed to the Teeth Draw": [10, 40, 45, 200, 350, 560, 800, 1500, 1900, 2700],
       "Astronomy's Heart Draw": [10, 30, 50, 90, 190, 490, 690, 1500, 2900, 3400],
@@ -1209,7 +1219,8 @@ footer strong, footer a { color: #e50914 !important; }
         setStoredSession(data);
         adminUnlocked = true;
         closeAuthModal();
-        showAdminPanel();
+        if (priceLogin) { priceLogin = false; showPanel("user"); await loadPrices(); editPrices(); }
+        else showAdminPanel();
       } catch (error) {
         errorEl.textContent = error.message;
       } finally {
@@ -1250,6 +1261,7 @@ footer strong, footer a { color: #e50914 !important; }
       } catch {}
       setStoredSession(null);
       adminUnlocked = false;
+      renderPrices();
       showPanel("user", true);
     }
 
@@ -1342,7 +1354,7 @@ footer strong, footer a { color: #e50914 !important; }
       adminSession = getStoredSession();
       if (adminSession?.refresh_token) await refreshAdminSession();
       updateAuthUI();
-      await loadDb();
+      await Promise.all([loadDb(), loadPrices()]);
 
       for (let i = 1; i <= 10; i++) {
         adminGrid.innerHTML += `<div><input type="number" class="admin-cp" data-idx="${i-1}" placeholder="Draw ${i}"></div>`;
@@ -1415,7 +1427,8 @@ footer strong, footer a { color: #e50914 !important; }
       }
     }
 
-    function handleCalculation() {
+    async function handleCalculation() {
+      await loadPrices();
       const btn = document.getElementById('calcBtn');
       const originalText = btn.innerText;
 
@@ -1434,6 +1447,7 @@ footer strong, footer a { color: #e50914 !important; }
 
     function showPanel(type, forceUser = false) {
       if (type === 'admin') {
+        priceLogin = false;
         if (!isAdminAuthenticated()) { openAuthModal(); return; }
         showAdminPanel();
         return;
@@ -1657,59 +1671,79 @@ footer strong, footer a { color: #e50914 !important; }
     }
 
     function getCheapestCombo(targetCP) {
-      if (targetCP <= 0) return { gs: 0, php: 0, counts: {} };
-      let gsBase = 0, phpBase = 0, initialCounts = {};
-      let reducedCP = targetCP;
-      while(reducedCP > 2500) {
-        gsBase += 1000; phpBase += 940; reducedCP -= 2320;
-        initialCounts[1000] = (initialCounts[1000] || 0) + 1;
+      if (targetCP <= 0) return { gs:0, php:0, counts:{} };
+      const max = targetCP + Math.max(...TIERS.map(t=>t.cp)) - 1;
+      const dp = new Array(max+1).fill(Infinity), parent = new Array(max+1);
+      dp[0]=0;
+      for(let i=0;i<=max;i++) if(Number.isFinite(dp[i])) for(const t of TIERS) {
+        const n=i+t.cp, cost=dp[i]+Math.round(t.php*100);
+        if(n<=max && cost<dp[n]) { dp[n]=cost; parent[n]=t; }
       }
-      let maxSearch = reducedCP + 2320;
-      let dp = new Array(maxSearch + 1).fill(Infinity);
-      let parent = new Array(maxSearch + 1).fill(null);
-      dp[0] = 0;
-      for (let i = 0; i < maxSearch; i++) {
-        if (dp[i] === Infinity) continue;
-        for (let t of TIERS) {
-          let next = i + t.cp;
-          if (next <= maxSearch) {
-            if (dp[i] + t.php < dp[next]) {
-              dp[next] = dp[i] + t.php;
-              parent[next] = { tier: t, prev: i };
-            }
-          }
-        }
-      }
-      let bestIdx = reducedCP;
-      for (let i = reducedCP; i <= maxSearch; i++) {
-        if (dp[i] < dp[bestIdx]) bestIdx = i;
-      }
-      let curr = bestIdx;
-      let finalGS = gsBase, finalPHP = phpBase, finalCounts = {...initialCounts};
-      while (curr > 0 && parent[curr]) {
-        let t = parent[curr].tier;
-        finalGS += t.gs; finalPHP += t.php;
-        finalCounts[t.gs] = (finalCounts[t.gs] || 0) + 1;
-        curr = parent[curr].prev;
-      }
-      return { gs: finalGS, php: finalPHP, counts: finalCounts };
+      let best=targetCP;
+      for(let i=targetCP;i<=max;i++) if(dp[i]<dp[best]) best=i;
+      let gs=0, counts={};
+      for(let i=best;i>0;) { const t=parent[i]; gs+=t.gs; counts[t.gs]=(counts[t.gs]||0)+1; i-=t.cp; }
+      return {gs,php:dp[best]/100,counts};
     }
 
     function getAltCombo(targetCP, optimizedGS) {
-      if (targetCP <= 0 || optimizedGS <= 0) return { gs: 0, php: 0, counts: {} };
-
-      // Alternative is based on the optimized GS result, rounded UP to the next
-      // 100 GS increment. This guarantees the alternative never falls below
-      // the optimized GS or the CP Needed requirement.
-      let targetGS = Math.ceil(optimizedGS / 100) * 100;
-      let remain = targetGS, php = 0, counts = {};
-      for (let t of TIERS) {
-        while (remain >= t.gs) {
-          php += t.php; remain -= t.gs;
-          counts[t.gs] = (counts[t.gs] || 0) + 1;
-        }
+      if(targetCP<=0 || optimizedGS<=0) return {gs:0,php:0,counts:{}};
+      const targetGS=Math.ceil(optimizedGS/100)*100;
+      let remain=targetGS, gs=0, cp=0, php=0, counts={};
+      for(const t of [...TIERS].sort((a,b)=>b.gs-a.gs)) {
+        const n=Math.floor(remain/t.gs);
+        if(n) { counts[t.gs]=n; remain-=n*t.gs; gs+=n*t.gs; cp+=n*t.cp; php+=n*Math.round(t.php*100); }
       }
-      return { gs: targetGS, php: php, counts: counts };
+      // If custom tiers cannot fulfill the rounded option, hide it rather than quote an invalid bundle.
+      return remain===0 && cp>=targetCP ? {gs,php:php/100,counts} : null;
+    }
+
+    const priceURL = () => `${SUPABASE_URL}/rest/v1/codm_pricelist?id=eq.1`;
+    function validPrices(rows) {
+      return Array.isArray(rows) && rows.length===8 && new Set(rows.map(t=>t.gs)).size===8 && rows.every(t=>Number.isInteger(t.cp)&&t.cp>0&&t.cp<=100000&&Number.isInteger(t.gs)&&t.gs>0&&t.gs<=100000&&Number.isFinite(t.php)&&t.php>0&&t.php<=1000000&&Math.abs(t.php*100-Math.round(t.php*100))<0.00001);
+    }
+    async function loadPrices() {
+      try {
+        const r=await fetch(priceURL()+'&select=tiers',{headers:SUPABASE_HEADERS,cache:'no-store'});
+        if(!r.ok) throw Error('Could not load shared prices');
+        const rows=await r.json();
+        if(!validPrices(rows[0]?.tiers)) throw Error('Invalid or missing pricelist');
+        TIERS=rows[0].tiers.sort((a,b)=>b.cp-a.cp); priceReady=true;
+      } catch(e) { priceReady=false; console.warn(e); }
+      renderPrices();
+    }
+    function renderPrices(edit=false) {
+      document.getElementById('priceRows').innerHTML=TIERS.map((t,i)=>'<tr>'+['cp','gs','php'].map(k=>`<td>${edit?`<input aria-label="${k} tier ${i+1}" type="number" min="${k==='php'?'0.01':'1'}" step="${k==='php'?'0.01':'1'}" data-tier="${i}" data-key="${k}" value="${t[k]}">`:k==='php'?'₱'+t[k].toFixed(2):t[k].toLocaleString()}</td>`).join('')+'</tr>').join('');
+      document.getElementById('priceStatus').textContent=priceReady?'Shared pricelist — applies to all users.':'Shared prices unavailable; showing fallback or last loaded prices.';
+      document.getElementById('priceEdit').classList.toggle('hidden',edit);
+      document.getElementById('priceSave').classList.toggle('hidden',!edit);
+      document.getElementById('priceCancel').classList.toggle('hidden',!edit);
+    }
+    async function togglePrices() {
+      const panel=document.getElementById('pricePanel'), open=panel.classList.contains('hidden');
+      panel.classList.toggle('hidden',!open);
+      const btn=document.getElementById('priceToggle'); btn.textContent=(open?'Hide':'Show')+' Current CODM Pricelist'; btn.setAttribute('aria-expanded',String(open));
+      if(open) await loadPrices(); else renderPrices();
+    }
+    function editPrices() {
+      if(!isAdminAuthenticated()) { priceLogin=true; openAuthModal(); return; }
+      if(!priceReady) { alert('Shared pricelist is unavailable. Complete the Supabase setup or reconnect first.'); return; }
+      renderPrices(true);
+    }
+    async function savePrices() {
+      if(!isAdminAuthenticated()) return;
+      const rows=TIERS.map(t=>({...t}));
+      document.querySelectorAll('#priceRows input').forEach(el=>rows[Number(el.dataset.tier)][el.dataset.key]=Number(el.value));
+      if(!validPrices(rows)) { alert('Enter positive whole CP and unique whole GS values, and positive PHP prices with up to two decimals.'); return; }
+      const btn=document.getElementById('priceSave'); btn.disabled=true;
+      try {
+        const r=await fetch(priceURL(),{method:'PATCH',headers:{...SUPABASE_HEADERS,...authHeaders(),Prefer:'return=representation'},body:JSON.stringify({tiers:rows})});
+        if(!r.ok) throw Error('Save rejected ('+r.status+'). Check admin permissions or sign in again.');
+        const saved=await r.json(); if(!validPrices(saved[0]?.tiers)) throw Error('No pricelist was updated. Check admin permissions.');
+        TIERS=saved[0].tiers.sort((a,b)=>b.cp-a.cp); priceReady=true; renderPrices();
+        if(db[document.getElementById('userSelector').value.trim()]) calculate();
+        alert('Shared pricelist saved.');
+      } catch(e) { alert(e.message); } finally { btn.disabled=false; }
     }
 
     function calculate() {
@@ -1744,7 +1778,8 @@ footer strong, footer a { color: #e50914 !important; }
 
       const optimized = getCheapestCombo(remainingCP);
     
-      const alternative = getAltCombo(remainingCP, optimized.gs);
+      const altResult = getAltCombo(remainingCP, optimized.gs);
+      const alternative = altResult || {gs:0,php:0,counts:{}};
 
       const buildBD = (counts) => Object.entries(counts).sort((a,b)=>b[0]-a[0])
         .map(([gs, c]) => `<b>${c}x</b> ${gs} GS`).join(" + ");
@@ -1758,7 +1793,7 @@ footer strong, footer a { color: #e50914 !important; }
 
       const optimizedCPEquivalent = getCPEquivalent(optimized.counts);
       const alternativeCPEquivalent = getCPEquivalent(alternative.counts);
-      const showAlt = !onlyLowDraws;
+      const showAlt = !onlyLowDraws && !!altResult;
 
       updateDisplay(remainingCP, optimized.gs, optimized.php, buildBD(optimized.counts),
                     alternative.gs, alternative.php, buildBD(alternative.counts),
